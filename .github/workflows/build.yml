@@ -1,4 +1,6 @@
+---
 name: Build
+
 on:
   push:
     branches:
@@ -6,62 +8,15 @@ on:
   pull_request:
     branches:
       - main
-  workflow_dispatch:
+  workflow_dispatch: {}
   schedule:
     - cron: 0 0 * * 1
 
 permissions:
   contents: read
+  pull-requests: read
 
 jobs:
-  test:
-    name: Build and Test
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        go:
-          - '1.21'
-          - '1.22'
-
-    permissions:
-      checks: write
-      contents: read
-      pull-requests: read
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@a5ac7e51b41094c92402da3b24376905380afc29 # v4.1.6
-
-      - name: Set up Go
-        uses: actions/setup-go@cdcb36043654635271a94b9a6d1392de5bb323a7 # v5.0.1
-        with:
-          go-version: ${{ matrix.go }}
-
-      - name: golangci-lint
-        uses: golangci/golangci-lint-action@a4f60bb28d35aeee14e6880718e0c85ff1882e64 # v3.7.1
-        if: github.event_name == 'pull_request'
-        with:
-          only-new-issues: true
-
-      - name: Test
-        run: go test -v -coverprofile=cover.out ./...
-
-      - name: Send coverage
-        uses: shogo82148/actions-goveralls@785c9d68212c91196d3994652647f8721918ba11 # v1.9.0
-        with:
-          path-to-profile: cover.out
-          flag-name: Go-${{ matrix.go }}
-          parallel: true
-
-  finish:
-    needs: test
-    runs-on: ubuntu-latest
-
-    permissions:
-      checks: write
-
-    steps:
-      - uses: shogo82148/actions-goveralls@785c9d68212c91196d3994652647f8721918ba11 # v1.9.0
-        with:
-          parallel-finished: true
+  golang-checks:
+    name: Golang checks
+    uses: bodgit/workflows/.github/workflows/golang-checks.yml@dd43086767b331dc0010100dd2a304663999f80a # v1.0.2

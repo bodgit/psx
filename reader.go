@@ -1,3 +1,4 @@
+// Package psx reads and writes Sony PlayStation 1 memory card images.
 package psx
 
 import (
@@ -14,8 +15,14 @@ import (
 	"time"
 )
 
+var (
+	errDuplicateEntries = errors.New("duplicate entries in memory card")
+	errIsDirectory      = errors.New("is a directory")
+)
+
 type fileReader struct {
 	io.ReadCloser
+
 	f *File
 }
 
@@ -26,6 +33,7 @@ func (fr *fileReader) Stat() (fs.FileInfo, error) {
 // A File is a single file within a memory card.
 type File struct {
 	FileHeader
+
 	CountryCode string
 	ProductCode string
 	Identifier  string
@@ -75,7 +83,7 @@ func (h *FileHeader) FileInfo() fs.FileInfo {
 
 // Mode returns the permission and mode bits for the FileHeader.
 func (h *FileHeader) Mode() fs.FileMode {
-	return 0o444 //nolint:gomnd
+	return 0o444
 }
 
 type headerFileInfo struct {
@@ -88,7 +96,7 @@ func (fi headerFileInfo) IsDir() bool                { return fi.Mode().IsDir() 
 func (fi headerFileInfo) ModTime() time.Time         { return fi.fh.Modified.UTC() }
 func (fi headerFileInfo) Mode() fs.FileMode          { return fi.fh.Mode() }
 func (fi headerFileInfo) Type() fs.FileMode          { return fi.fh.Mode().Type() }
-func (fi headerFileInfo) Sys() interface{}           { return fi.fh }
+func (fi headerFileInfo) Sys() any                   { return fi.fh }
 func (fi headerFileInfo) Info() (fs.FileInfo, error) { return fi, nil }
 
 type fileListEntry struct {
@@ -103,9 +111,31 @@ type fileInfoDirEntry interface {
 	fs.DirEntry
 }
 
-func (e *fileListEntry) stat() (fileInfoDirEntry, error) { //nolint:ireturn
+func (e *fileListEntry) Name() string {
+	_, elem := split(e.name)
+
+	return elem
+}
+
+func (e *fileListEntry) Size() int64       { return 0 }
+func (e *fileListEntry) Mode() fs.FileMode { return fs.ModeDir | 0o555 }
+func (e *fileListEntry) Type() fs.FileMode { return fs.ModeDir }
+func (e *fileListEntry) IsDir() bool       { return true }
+func (e *fileListEntry) Sys() any          { return nil }
+
+func (e *fileListEntry) ModTime() time.Time {
+	if e.file == nil {
+		return time.Time{}
+	}
+
+	return e.file.Modified.UTC()
+}
+
+func (e *fileListEntry) Info() (fs.FileInfo, error) { return e, nil }
+
+func (e *fileListEntry) stat() (fileInfoDirEntry, error) {
 	if e.isDup {
-		return nil, errors.New(e.name + ": duplicate entries in memory card") //nolint:goerr113
+		return nil, fmt.Errorf("%s: %w", e.name, errDuplicateEntries)
 	}
 
 	if !e.isDir {
@@ -115,28 +145,6 @@ func (e *fileListEntry) stat() (fileInfoDirEntry, error) { //nolint:ireturn
 	return e, nil
 }
 
-func (e *fileListEntry) Name() string {
-	_, elem := split(e.name)
-
-	return elem
-}
-
-func (e *fileListEntry) Size() int64       { return 0 }
-func (e *fileListEntry) Mode() fs.FileMode { return fs.ModeDir | 0o555 } //nolint:gomnd
-func (e *fileListEntry) Type() fs.FileMode { return fs.ModeDir }
-func (e *fileListEntry) IsDir() bool       { return true }
-func (e *fileListEntry) Sys() interface{}  { return nil }
-
-func (e *fileListEntry) ModTime() time.Time {
-	if e.file == nil {
-		return time.Time{}
-	}
-
-	return e.file.FileHeader.Modified.UTC()
-}
-
-func (e *fileListEntry) Info() (fs.FileInfo, error) { return e, nil }
-
 // A Reader serves content from a memory card image.
 type Reader struct {
 	File []*File
@@ -145,6 +153,106 @@ type Reader struct {
 
 	fileListOnce sync.Once
 	fileList     []fileListEntry
+}
+
+// NewReader returns a new Reader reading from r.
+func NewReader(r io.Reader) (*Reader, error) {
+	mcr := new(Reader)
+	if err := mcr.init(r); err != nil {
+		return nil, err
+	}
+
+	return mcr, nil
+}
+
+func fileEntryLess(x, y string) bool {
+	xdir, xelem := split(x)
+	ydir, yelem := split(y)
+
+	return xdir < ydir || xdir == ydir && xelem < yelem
+}
+
+func split(name string) (string, string) {
+	if len(name) > 0 && name[len(name)-1] == '/' {
+		name = name[:len(name)-1]
+	}
+
+	i := len(name) - 1
+	for i >= 0 && name[i] != '/' {
+		i--
+	}
+
+	if i < 0 {
+		return ".", name
+	}
+
+	return name[:i], name[i+1:]
+}
+
+var dotFile = &fileListEntry{name: "./", isDir: true} //nolint:gochecknoglobals
+
+type openDir struct {
+	e      *fileListEntry
+	files  []fileListEntry
+	offset int
+}
+
+func (d *openDir) Close() error               { return nil }
+func (d *openDir) Stat() (fs.FileInfo, error) { return d.e.stat() }
+
+func (d *openDir) Read([]byte) (int, error) {
+	return 0, &fs.PathError{Op: "read", Path: d.e.name, Err: errIsDirectory}
+}
+
+func (d *openDir) ReadDir(count int) ([]fs.DirEntry, error) {
+	n := len(d.files) - d.offset
+	if count > 0 && n > count {
+		n = count
+	}
+
+	if n == 0 {
+		if count <= 0 {
+			return nil, nil
+		}
+
+		return nil, io.EOF
+	}
+
+	list := make([]fs.DirEntry, n)
+	for i := range list {
+		s, err := d.files[d.offset+i].stat()
+		if err != nil {
+			return nil, err
+		}
+
+		list[i] = s
+	}
+
+	d.offset += n
+
+	return list, nil
+}
+
+// Open opens the named file in the memory card image, using the semantics of
+// fs.FS.Open: paths are always slash separated, with no leading / or ../
+// elements.
+func (r *Reader) Open(name string) (fs.File, error) {
+	r.initFileList()
+
+	if !fs.ValidPath(name) {
+		return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrInvalid}
+	}
+
+	e := r.openLookup(name)
+	if e == nil {
+		return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrNotExist}
+	}
+
+	if e.isDir {
+		return &openDir{e, r.openReadDir(name), 0}, nil
+	}
+
+	return e.file.Open()
 }
 
 func (r *Reader) init(nr io.Reader) error {
@@ -203,32 +311,6 @@ func (r *Reader) initFileList() {
 	})
 }
 
-func fileEntryLess(x, y string) bool {
-	xdir, xelem := split(x)
-	ydir, yelem := split(y)
-
-	return xdir < ydir || xdir == ydir && xelem < yelem
-}
-
-func split(name string) (string, string) {
-	if len(name) > 0 && name[len(name)-1] == '/' {
-		name = name[:len(name)-1]
-	}
-
-	i := len(name) - 1
-	for i >= 0 && name[i] != '/' {
-		i--
-	}
-
-	if i < 0 {
-		return ".", name
-	}
-
-	return name[:i], name[i+1:]
-}
-
-var dotFile = &fileListEntry{name: "./", isDir: true} //nolint:gochecknoglobals
-
 func (r *Reader) openLookup(name string) *fileListEntry {
 	if name == "." {
 		return dotFile
@@ -271,73 +353,10 @@ func (r *Reader) openReadDir(dir string) []fileListEntry {
 	return files[i:j]
 }
 
-type openDir struct {
-	e      *fileListEntry
-	files  []fileListEntry
-	offset int
-}
-
-func (d *openDir) Close() error               { return nil }
-func (d *openDir) Stat() (fs.FileInfo, error) { return d.e.stat() }
-
-func (d *openDir) Read([]byte) (int, error) {
-	return 0, &fs.PathError{Op: "read", Path: d.e.name, Err: errors.New("is a directory")} //nolint:goerr113
-}
-
-func (d *openDir) ReadDir(count int) ([]fs.DirEntry, error) {
-	n := len(d.files) - d.offset
-	if count > 0 && n > count {
-		n = count
-	}
-
-	if n == 0 {
-		if count <= 0 {
-			return nil, nil
-		}
-
-		return nil, io.EOF
-	}
-
-	list := make([]fs.DirEntry, n)
-	for i := range list {
-		s, err := d.files[d.offset+i].stat()
-		if err != nil {
-			return nil, err
-		}
-
-		list[i] = s
-	}
-
-	d.offset += n
-
-	return list, nil
-}
-
-// Open opens the named file in the memory card image, using the semantics of
-// fs.FS.Open: paths are always slash separated, with no leading / or ../
-// elements.
-func (r *Reader) Open(name string) (fs.File, error) {
-	r.initFileList()
-
-	if !fs.ValidPath(name) {
-		return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrInvalid}
-	}
-
-	e := r.openLookup(name)
-	if e == nil {
-		return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrNotExist}
-	}
-
-	if e.isDir {
-		return &openDir{e, r.openReadDir(name), 0}, nil
-	}
-
-	return e.file.Open()
-}
-
 // A ReadCloser is a Reader that must be closed when no longer needed.
 type ReadCloser struct {
 	Reader
+
 	f *os.File
 }
 
@@ -350,27 +369,17 @@ func (rc *ReadCloser) Close() error {
 	return nil
 }
 
-// NewReader returns a new Reader reading from r.
-func NewReader(r io.Reader) (*Reader, error) {
-	mcr := new(Reader)
-	if err := mcr.init(r); err != nil {
-		return nil, err
-	}
-
-	return mcr, nil
-}
-
 // OpenReader will open the memory card image specified by name and return a
 // ReadCloser.
 func OpenReader(name string) (*ReadCloser, error) {
-	f, err := os.Open(name)
+	f, err := os.Open(name) //nolint:gosec // the caller chooses the file
 	if err != nil {
 		return nil, fmt.Errorf("unable to open: %w", err)
 	}
 
 	r := new(ReadCloser)
 	if err := r.init(f); err != nil {
-		f.Close()
+		_ = f.Close()
 
 		return nil, err
 	}
