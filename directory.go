@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"io"
 
 	"github.com/bodgit/psx/internal/xor"
@@ -23,20 +24,6 @@ type directoryFrame struct {
 	Checksum        [1]byte
 }
 
-func (df *directoryFrame) unmarshalBinary(r io.Reader) error {
-	h := xor.New()
-
-	if err := binary.Read(checksumReader(r, h, binary.Size(df)), binary.LittleEndian, df); err != nil {
-		return err
-	}
-
-	if !bytes.Equal(df.Checksum[:], h.Sum(nil)) {
-		return errBadDirectoryChecksum
-	}
-
-	return nil
-}
-
 func (df *directoryFrame) MarshalBinary() ([]byte, error) {
 	buf := new(bytes.Buffer)
 	buf.Grow(binary.Size(df))
@@ -44,6 +31,20 @@ func (df *directoryFrame) MarshalBinary() ([]byte, error) {
 	_ = binary.Write(buf, binary.LittleEndian, df)
 
 	return buf.Bytes(), nil
+}
+
+func (df *directoryFrame) unmarshalBinary(r io.Reader) error {
+	h := xor.New()
+
+	if err := binary.Read(checksumReader(r, h, binary.Size(df)), binary.LittleEndian, df); err != nil {
+		return fmt.Errorf("unable to read directory frame: %w", err)
+	}
+
+	if !bytes.Equal(df.Checksum[:], h.Sum(nil)) {
+		return errBadDirectoryChecksum
+	}
+
+	return nil
 }
 
 func (df *directoryFrame) generateChecksum() ([]byte, error) {

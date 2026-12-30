@@ -21,7 +21,6 @@ func TestDetectMemoryCard(t *testing.T) {
 	}
 
 	for _, table := range tables {
-		table := table
 		t.Run(table.file, func(t *testing.T) {
 			t.Parallel()
 
@@ -29,7 +28,7 @@ func TestDetectMemoryCard(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer f.Close()
+			defer func() { _ = f.Close() }()
 
 			fi, err := f.Stat()
 			if err != nil {
@@ -41,7 +40,7 @@ func TestDetectMemoryCard(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			assert.Equal(t, true, ok)
+			assert.True(t, ok)
 		})
 	}
 }

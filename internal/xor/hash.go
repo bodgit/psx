@@ -1,3 +1,4 @@
+// Package xor implements the checksum used by memory cards.
 package xor
 
 import "hash"

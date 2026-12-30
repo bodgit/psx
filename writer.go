@@ -20,10 +20,6 @@ type fileWriter struct {
 	w   *Writer
 }
 
-func (w *fileWriter) maxSize() int {
-	return binary.Size(directoryFrame{}) + numBlocks*blockSize
-}
-
 func (w *fileWriter) Write(p []byte) (int, error) {
 	if len(p)+w.buf.Len() > w.maxSize() {
 		// Would exceed the maximum size
@@ -67,14 +63,14 @@ func (w *fileWriter) Close() error {
 		return errNoFreeSpace
 	}
 
-	for i := 0; i < blocks; i++ {
+	for i := range blocks {
 		frame := w.w.i + i
 
 		if i == 0 {
 			mc.HeaderBlock.DirectoryFrame[frame] = *df
 		}
 
-		lo := uint16(frame + 1)
+		lo := uint16(frame + 1) //nolint:gosec // at most numBlocks
 		if i+1 == blocks {
 			lo = lastLink
 		}
@@ -99,6 +95,10 @@ func (w *fileWriter) Close() error {
 	return mc.checksum()
 }
 
+func (w *fileWriter) maxSize() int {
+	return binary.Size(directoryFrame{}) + numBlocks*blockSize
+}
+
 // A Writer is used for creating a new memory card image with files written to
 // it.
 type Writer struct {
@@ -107,6 +107,20 @@ type Writer struct {
 	mc *memoryCard
 	fw map[*fileWriter]struct{}
 	i  int
+}
+
+// NewWriter returns a Writer that will write a new memory card to w.
+func NewWriter(w io.Writer) (*Writer, error) {
+	mc, err := newMemoryCard()
+	if err != nil {
+		return nil, err
+	}
+
+	return &Writer{
+		w:  w,
+		mc: mc,
+		fw: make(map[*fileWriter]struct{}),
+	}, nil
 }
 
 // Create returns an io.WriteCloser for writing a new file on the memory card.
@@ -154,18 +168,4 @@ func (w *Writer) Close() error {
 	}
 
 	return nil
-}
-
-// NewWriter returns a Writer that will write a new memory card to w.
-func NewWriter(w io.Writer) (*Writer, error) {
-	mc, err := newMemoryCard()
-	if err != nil {
-		return nil, err
-	}
-
-	return &Writer{
-		w:  w,
-		mc: mc,
-		fw: make(map[*fileWriter]struct{}),
-	}, nil
 }

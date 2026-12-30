@@ -30,9 +30,9 @@ const (
 )
 
 var (
-	dataSignature = [2]byte{'S', 'C'} //nolint:deadcode,gochecknoglobals,unused,varcheck
+	dataSignature = [2]byte{'S', 'C'} //nolint:gochecknoglobals,unused
 
-	errBadDataSignature = errors.New("bad data block signature") //nolint:deadcode,unused,varcheck
+	errBadDataSignature = errors.New("bad data block signature") //nolint:unused
 	errTrailingBytes    = errors.New("trailing bytes")
 )
 
@@ -49,20 +49,20 @@ func (hb *headerBlock) unmarshalBinary(r io.Reader) error {
 		return err
 	}
 
-	for i := 0; i < numBlocks; i++ {
+	for i := range numBlocks {
 		if err := hb.DirectoryFrame[i].unmarshalBinary(r); err != nil {
 			return err
 		}
 	}
 
-	for i := 0; i < numUnusedFrames; i++ {
+	for i := range numUnusedFrames {
 		if err := binary.Read(r, binary.LittleEndian, &hb.UnusedFrame[i]); err != nil {
-			return err
+			return fmt.Errorf("unable to read unused frame: %w", err)
 		}
 	}
 
 	if _, err := io.CopyN(io.Discard, r, 27*frameSize); err != nil {
-		return err
+		return fmt.Errorf("unable to skip unused frames: %w", err)
 	}
 
 	return hb.TrailingFrame.unmarshalBinary(r)
@@ -73,6 +73,20 @@ type memoryCard struct {
 	DataBlock   [numBlocks][blockSize]byte
 }
 
+func (mc *memoryCard) UnmarshalBinary(b []byte) error {
+	return mc.unmarshalBinary(bytes.NewReader(b))
+}
+
+func (mc *memoryCard) MarshalBinary() ([]byte, error) {
+	b := new(bytes.Buffer)
+
+	if err := binary.Write(b, binary.LittleEndian, mc); err != nil {
+		return nil, fmt.Errorf("unable to marshal memory card: %w", err)
+	}
+
+	return b.Bytes(), nil
+}
+
 func (mc *memoryCard) size() int {
 	return cardSize
 }
@@ -80,7 +94,7 @@ func (mc *memoryCard) size() int {
 func (mc *memoryCard) count() int {
 	count := 0
 
-	for i := 0; i < numBlocks; i++ {
+	for i := range numBlocks {
 		if !mc.HeaderBlock.DirectoryFrame[i].isFirst() {
 			continue
 		}
@@ -121,30 +135,16 @@ func (mc *memoryCard) unmarshalBinary(r io.Reader) error {
 	return nil
 }
 
-func (mc *memoryCard) UnmarshalBinary(b []byte) error {
-	return mc.unmarshalBinary(bytes.NewReader(b))
-}
-
-func (mc *memoryCard) MarshalBinary() ([]byte, error) {
-	b := new(bytes.Buffer)
-
-	if err := binary.Write(b, binary.LittleEndian, mc); err != nil {
-		return nil, fmt.Errorf("unable to marshal memory card: %w", err)
-	}
-
-	return b.Bytes(), nil
-}
-
 func newMemoryCard() (*memoryCard, error) {
 	mc := new(memoryCard)
 
 	mc.HeaderBlock.HeaderFrame = newHeaderFrame()
 
-	for i := 0; i < numBlocks; i++ {
+	for i := range numBlocks {
 		mc.HeaderBlock.DirectoryFrame[i] = newDirectoryFrame()
 	}
 
-	for i := 0; i < numUnusedFrames; i++ {
+	for i := range numUnusedFrames {
 		mc.HeaderBlock.UnusedFrame[i] = newUnusedFrame()
 	}
 

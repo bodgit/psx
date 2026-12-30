@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"io"
 
 	"github.com/bodgit/psx/internal/xor"
@@ -22,11 +23,20 @@ type headerFrame struct {
 	Checksum  [1]byte
 }
 
+func (hf *headerFrame) MarshalBinary() ([]byte, error) {
+	buf := new(bytes.Buffer)
+	buf.Grow(binary.Size(hf))
+
+	_ = binary.Write(buf, binary.LittleEndian, hf)
+
+	return buf.Bytes(), nil
+}
+
 func (hf *headerFrame) unmarshalBinary(r io.Reader) error {
 	h := xor.New()
 
 	if err := binary.Read(checksumReader(r, h, binary.Size(hf)), binary.LittleEndian, hf); err != nil {
-		return err
+		return fmt.Errorf("unable to read header frame: %w", err)
 	}
 
 	if !bytes.Equal(hf.Signature[:], headerSignature[:]) {
@@ -38,15 +48,6 @@ func (hf *headerFrame) unmarshalBinary(r io.Reader) error {
 	}
 
 	return nil
-}
-
-func (hf *headerFrame) MarshalBinary() ([]byte, error) {
-	buf := new(bytes.Buffer)
-	buf.Grow(binary.Size(hf))
-
-	_ = binary.Write(buf, binary.LittleEndian, hf)
-
-	return buf.Bytes(), nil
 }
 
 func (hf *headerFrame) generateChecksum() ([]byte, error) {

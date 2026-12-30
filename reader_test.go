@@ -15,7 +15,7 @@ func TestFS(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer rc.Close()
+	defer func() { _ = rc.Close() }()
 
 	if err := fstest.TestFS(rc, "BESLES-00024TOMBRAID", "BESCES-01237TEKKEN-3"); err != nil {
 		t.Fatal(err)
@@ -29,5 +29,5 @@ func TestIssue83(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer rc.Close()
+	defer func() { _ = rc.Close() }()
 }
