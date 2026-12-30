@@ -67,3 +67,40 @@ func TestTrailingFrame(t *testing.T) {
 	_, err = psx.NewReader(bytes.NewReader(b))
 	assert.Error(t, err)
 }
+
+func TestOpenBadLink(t *testing.T) {
+	t.Parallel()
+
+	const frameSize = 128
+
+	b, err := os.ReadFile(filepath.Join("testdata", "MemoryCard2-1.mcd"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// The directory frame of the first block
+	frame := b[frameSize:][:frameSize]
+	assert.Equal(t, byte(0x51), frame[0])
+
+	tables := map[string]byte{
+		"itself":       0,
+		"out of range": 15,
+	}
+
+	for name, link := range tables {
+		frame[8], frame[9] = link, 0
+
+		frame[frameSize-1] = 0
+		for _, x := range frame[:frameSize-1] {
+			frame[frameSize-1] ^= x
+		}
+
+		r, err := psx.NewReader(bytes.NewReader(b))
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		_, err = r.File[0].Open()
+		assert.Error(t, err, name)
+	}
+}
