@@ -29,11 +29,21 @@ func (w *fileWriter) Write(p []byte) (int, error) {
 	return w.buf.Write(p) //nolint:wrapcheck
 }
 
-//nolint:cyclop,funlen
 func (w *fileWriter) Close() error {
 	w.w.mu.Lock()
 	defer w.w.mu.Unlock()
 
+	return w.close()
+}
+
+func (w *fileWriter) maxSize() int {
+	return binary.Size(directoryFrame{}) + numBlocks*blockSize
+}
+
+// close adds the file to the memory card. The caller must hold the lock.
+//
+//nolint:cyclop
+func (w *fileWriter) close() error {
 	delete(w.w.fw, w)
 
 	mc := w.w.mc
@@ -95,10 +105,6 @@ func (w *fileWriter) Close() error {
 	return mc.checksum()
 }
 
-func (w *fileWriter) maxSize() int {
-	return binary.Size(directoryFrame{}) + numBlocks*blockSize
-}
-
 // A Writer is used for creating a new memory card image with files written to
 // it.
 type Writer struct {
@@ -147,7 +153,7 @@ func (w *Writer) Close() error {
 	defer w.mu.Unlock()
 
 	for fw := range w.fw {
-		if err := fw.Close(); err != nil {
+		if err := fw.close(); err != nil {
 			return err
 		}
 

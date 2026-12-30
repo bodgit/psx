@@ -15,7 +15,10 @@ import (
 	"time"
 )
 
+const opOpen = "open"
+
 var (
+	errBadLink          = errors.New("bad link to next block")
 	errDuplicateEntries = errors.New("duplicate entries in memory card")
 	errIsDirectory      = errors.New("is a directory")
 )
@@ -50,6 +53,11 @@ func (f *File) Open() (fs.File, error) {
 	blocks = append(blocks, f.i)
 
 	for i := f.r.mc.HeaderBlock.DirectoryFrame[f.i].LinkOrder; i != lastLink; i = f.r.mc.HeaderBlock.DirectoryFrame[i].LinkOrder { //nolint:lll
+		// More blocks than there are means the links loop
+		if i >= numBlocks || len(blocks) == numBlocks {
+			return nil, &fs.PathError{Op: opOpen, Path: f.Name, Err: errBadLink}
+		}
+
 		blocks = append(blocks, int(i))
 	}
 
@@ -240,12 +248,12 @@ func (r *Reader) Open(name string) (fs.File, error) {
 	r.initFileList()
 
 	if !fs.ValidPath(name) {
-		return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrInvalid}
+		return nil, &fs.PathError{Op: opOpen, Path: name, Err: fs.ErrInvalid}
 	}
 
 	e := r.openLookup(name)
 	if e == nil {
-		return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrNotExist}
+		return nil, &fs.PathError{Op: opOpen, Path: name, Err: fs.ErrNotExist}
 	}
 
 	if e.isDir {
