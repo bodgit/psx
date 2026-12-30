@@ -65,7 +65,22 @@ func (hb *headerBlock) unmarshalBinary(r io.Reader) error {
 		return fmt.Errorf("unable to skip unused frames: %w", err)
 	}
 
-	return hb.TrailingFrame.unmarshalBinary(r)
+	return hb.unmarshalTrailingFrame(r)
+}
+
+// unmarshalTrailingFrame reads the last frame, which is normally a copy of the
+// header frame. The emulator on the PSP and Vita leaves it blank instead.
+func (hb *headerBlock) unmarshalTrailingFrame(r io.Reader) error {
+	b := make([]byte, frameSize)
+	if _, err := io.ReadFull(r, b); err != nil {
+		return fmt.Errorf("unable to read trailing frame: %w", err)
+	}
+
+	if bytes.Equal(b, make([]byte, frameSize)) {
+		return nil
+	}
+
+	return hb.TrailingFrame.unmarshalBinary(bytes.NewReader(b))
 }
 
 type memoryCard struct {
